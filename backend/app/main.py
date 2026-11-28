@@ -348,15 +348,39 @@ async def api_pnl_daily():
         return jsonify({"items": pnl_svc.list_daily_pnl(conn)})
 
 
+@app.get("/api/pnl/daily/<trade_day>")
+async def api_pnl_daily_detail(trade_day: str):
+    gate = _auth_json()
+    if gate:
+        return gate
+    with get_db() as conn:
+        detail = pnl_svc.get_settlement_detail(conn, trade_day)
+    if detail is None:
+        return jsonify({"detail": "日结不存在"}), 404
+    return jsonify(detail)
+
+
 @app.post("/api/pnl/settle")
 async def api_pnl_settle():
     gate = _auth_json()
     if gate:
         return gate
     body = await request.get_json(force=True, silent=True) or {}
-    with get_db() as conn:
-        row = pnl_svc.generate_daily_settlement(conn, body.get("trade_day"))
+    try:
+        with get_db() as conn:
+            row = pnl_svc.generate_daily_settlement(conn, body.get("trade_day"))
+    except pnl_svc.SettlementConflict as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 409
     return jsonify(row)
+
+
+@app.get("/api/sim/carry-consistency")
+async def api_carry_consistency():
+    gate = _auth_json()
+    if gate:
+        return gate
+    with get_db() as conn:
+        return jsonify({"items": sim_svc.list_carry_consistency(conn)})
 
 
 @app.get("/api/rules")

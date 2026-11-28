@@ -109,9 +109,15 @@ def seed_database(db_path: str | None = None) -> dict:
             conn.execute("UPDATE 品种 SET 已装载=1, 样本起始=?, 样本结束=? WHERE id IN (1,2)", ("2024-01-02", "2024-03-29"))
         if conn.execute("SELECT COUNT(*) c FROM 盈亏日结").fetchone()["c"] == 0:
             conn.execute(
-                """INSERT INTO 盈亏日结 (交易日, 实现盈亏, 浮动盈亏, 手续费合计, 净盈亏, 收盘权益)
-                   VALUES (?,?,?,?,?,?)""",
-                ("2024-03-28", 12500.0, -3200.0, 890.0, 8410.0, 1008410.0),
+                """INSERT INTO 盈亏日结 (交易日, 实现盈亏, 浮动盈亏, 手续费合计, 净盈亏, 收盘权益, 结转票号, 结转状态)
+                   VALUES (?,?,?,?,?,?,?, '全日结')""",
+                ("2024-03-28", 12500.0, -3200.0, 890.0, 8410.0, 1008410.0, "JZ-SEED-20240328"),
+            )
+            seed_daily_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+            conn.execute(
+                """INSERT INTO 结转凭证 (票号, 交易日, 结转状态, 日结行_id, 汇总_id, 快照数)
+                   VALUES (?, ?, '全日结', ?, ?, 0)""",
+                ("JZ-SEED-20240328", "2024-03-28", seed_daily_id, seed_daily_id),
             )
     return summary
 

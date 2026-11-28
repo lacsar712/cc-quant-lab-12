@@ -309,3 +309,40 @@ body {
     grid-template-columns: 1fr;
   }
 }
+/* 骨签 quant-12-日结同事务：半结转/全日结中文徽章 */
+.badge-half {
+  display: inline-block;
+  padding: 0.1rem 0.45rem;
+  border: 1px solid var(--red);
+  color: #fff;
+  background: var(--red);
+  border-radius: 3px;
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+.badge-full {
+  display: inline-block;
+  padding: 0.1rem 0.45rem;
+  border: 1px solid var(--green);
+  color: var(--green);
+  background: #e6f1ec;
+  border-radius: 3px;
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+tr.row-half td {
+  background: #f7e3e3;
+}
+
+.alert-warn {
+  color: var(--red);
+  font-weight: 600;
+}
+
+.detail-box {
+  border: 1px solid var(--border);
+  padding: 0.75rem;
+  background: #fffdf8;
+}

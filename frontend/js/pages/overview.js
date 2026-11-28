@@ -22,6 +22,14 @@ export const OverviewPanel = {
         <div class="label">收盘权益</div>
         <div class="value num">{{ fmt(overview.pnl && overview.pnl.equity) }}</div>
       </div>
+      <div class="stat-card" v-if="overview.pnl && overview.pnl.半结转数">
+        <div class="label alert-warn">半结转事故票</div>
+        <div class="value num alert-warn">{{ overview.pnl.半结转数 }}</div>
+      </div>
+      <div class="stat-card" v-if="overview.pnl && overview.pnl.结转票号">
+        <div class="label">最新结转票</div>
+        <div class="value num" style="font-size:0.8rem">{{ overview.pnl.结转票号 }}</div>
+      </div>
     </div>
     <h3 style="margin-top:1rem">主链进度</h3>
     <ol>

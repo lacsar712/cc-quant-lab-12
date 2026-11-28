@@ -87,6 +87,8 @@ CREATE TABLE IF NOT EXISTS 仿真仓位 (
     浮盈 REAL NOT NULL DEFAULT 0,
     状态 TEXT NOT NULL DEFAULT '持仓',
     开仓时间 TEXT NOT NULL DEFAULT (datetime('now')),
+    结转票号 TEXT,
+    结转状态 TEXT,
     FOREIGN KEY (品种_id) REFERENCES 品种(id)
 );
 
@@ -121,8 +123,38 @@ CREATE TABLE IF NOT EXISTS 盈亏日结 (
     手续费合计 REAL NOT NULL DEFAULT 0,
     净盈亏 REAL NOT NULL DEFAULT 0,
     收盘权益 REAL NOT NULL,
+    结转票号 TEXT,
+    结转状态 TEXT NOT NULL DEFAULT '全日结',
     生成时刻 TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+CREATE TABLE IF NOT EXISTS 结转凭证 (
+    票号 TEXT PRIMARY KEY,
+    交易日 TEXT NOT NULL UNIQUE,
+    结转状态 TEXT NOT NULL,
+    日结行_id INTEGER,
+    汇总_id INTEGER,
+    快照数 INTEGER NOT NULL DEFAULT 0,
+    失败原因 TEXT,
+    生成时刻 TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS 结转仓位快照 (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    票号 TEXT NOT NULL,
+    交易日 TEXT NOT NULL,
+    仓位_id INTEGER,
+    品种_id INTEGER NOT NULL,
+    方向 TEXT NOT NULL,
+    手数 INTEGER NOT NULL,
+    开仓价 REAL NOT NULL,
+    结平价 REAL NOT NULL,
+    实现盈亏 REAL NOT NULL DEFAULT 0,
+    手续费 REAL NOT NULL DEFAULT 0,
+    FOREIGN KEY (票号) REFERENCES 结转凭证(票号)
+);
+
+CREATE INDEX IF NOT EXISTS idx_carry_snap_ticket ON 结转仓位快照(票号);
 
 CREATE TABLE IF NOT EXISTS 规则键值 (
     键 TEXT PRIMARY KEY,
@@ -136,10 +168,26 @@ CREATE TABLE IF NOT EXISTS 规则键值 (
 def connect(db_path: str | None = None) -> sqlite3.Connection:
     path = db_path or Config.database()
     Path(path).parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path, check_same_thread=False)
+    conn = sqlite3.connect(path, check_same_thread=False, timeout=30)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 30000")
     return conn
+
+
+# 老库补列：列名 -> 所属表
+_LEGACY_COLUMNS = {
+    "仿真仓位": [("结转票号", "TEXT"), ("结转状态", "TEXT")],
+    "盈亏日结": [("结转票号", "TEXT"), ("结转状态", "TEXT NOT NULL DEFAULT '全日结'")],
+}
+
+
+def _migrate(conn) -> None:
+    for table, columns in _LEGACY_COLUMNS.items():
+        existing = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+        for name, decl in columns:
+            if name not in existing:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
 
 
 @contextmanager
@@ -158,6 +206,7 @@ def get_db(db_path: str | None = None):
 def init_db(db_path: str | None = None) -> None:
     with get_db(db_path) as conn:
         conn.executescript(SCHEMA_SQL)
+        _migrate(conn)
 
 
 def row_to_dict(row: sqlite3.Row | None):

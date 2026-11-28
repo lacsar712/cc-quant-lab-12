@@ -19,6 +19,7 @@ def _ticket() -> str:
 def list_positions(conn) -> list[dict]:
     cur = conn.execute(
         """SELECT p.id, p.品种_id, p.方向, p.手数, p.开仓价, p.浮盈, p.状态, p.开仓时间,
+                  p.结转票号, p.结转状态,
                   s.代码, s.名称
            FROM 仿真仓位 p
            JOIN 品种 s ON s.id = p.品种_id
@@ -135,3 +136,103 @@ def refresh_floating_pnl(conn) -> int:
         conn.execute("UPDATE 仿真仓位 SET 浮盈=? WHERE id=?", (round(pl, 2), r["id"]))
         updated += 1
     return updated
+
+
+def close_positions_for_settlement(conn, ticket: str, trade_day: str) -> dict:
+    """收盘结转：在调用方同一事务内，把全部持仓同票结平并写仓位快照。
+
+    仓位（仿真仓位）、快照（结转仓位快照）与后续日结行/凭证共用一个票号，
+    任一步失败由外层事务整体回滚，杜绝半账半仓。
+    """
+    rows = conn.execute(
+        """SELECT p.id, p.品种_id, p.方向, p.手数, p.开仓价, s.合约乘数, s.代码
+           FROM 仿真仓位 p JOIN 品种 s ON s.id=p.品种_id WHERE p.状态='持仓'"""
+    ).fetchall()
+    comm_rate = float(rule_svc.get_rule(conn, "commission_rate", "0.00015"))
+    snapshots: list[dict] = []
+    realized_total = 0.0
+    fee_total = 0.0
+    for r in rows:
+        px = _last_price(conn, r["品种_id"])
+        pl = (px - r["开仓价"]) * r["手数"] * r["合约乘数"]
+        if r["方向"] == "空":
+            pl = -pl
+        pl = round(pl, 2)
+        fee = round(px * r["手数"] * r["合约乘数"] * comm_rate, 2)
+        conn.execute(
+            """INSERT INTO 结转仓位快照
+               (票号, 交易日, 仓位_id, 品种_id, 方向, 手数, 开仓价, 结平价, 实现盈亏, 手续费)
+               VALUES (?,?,?,?,?,?,?,?,?,?)""",
+            (ticket, trade_day, r["id"], r["品种_id"], r["方向"], r["手数"],
+             r["开仓价"], round(px, 4), pl, fee),
+        )
+        conn.execute(
+            """UPDATE 仿真仓位
+               SET 状态='已平', 浮盈=?, 结转票号=?, 结转状态='全日结' WHERE id=?""",
+            (pl, ticket, r["id"]),
+        )
+        snapshots.append(
+            {
+                "票号": ticket,
+                "仓位_id": r["id"],
+                "品种代码": r["代码"],
+                "方向": r["方向"],
+                "手数": r["手数"],
+                "结平价": round(px, 4),
+                "实现盈亏": pl,
+                "手续费": fee,
+            }
+        )
+        realized_total += pl
+        fee_total += fee
+    return {
+        "票号": ticket,
+        "快照": snapshots,
+        "平仓数": len(rows),
+        "实现盈亏": round(realized_total, 2),
+        "手续费": round(fee_total, 2),
+    }
+
+
+def list_carry_consistency(conn) -> list[dict]:
+    """账仓两册同票联查：逐张结转凭证核对票头/日结行/仓位快照/仓位是否对平。"""
+    vouchers = conn.execute(
+        "SELECT 票号, 交易日, 结转状态, 快照数 AS 声明快照数, 失败原因 FROM 结转凭证 ORDER BY 票号"
+    ).fetchall()
+    out: list[dict] = []
+    for v in vouchers:
+        ticket = v["票号"]
+        snap_count = conn.execute(
+            "SELECT COUNT(*) c FROM 结转仓位快照 WHERE 票号=?", (ticket,)
+        ).fetchone()["c"]
+        daily_count = conn.execute(
+            "SELECT COUNT(*) c FROM 盈亏日结 WHERE 结转票号=?", (ticket,)
+        ).fetchone()["c"]
+        pos_count = conn.execute(
+            "SELECT COUNT(*) c FROM 仿真仓位 WHERE 结转票号=?", (ticket,)
+        ).fetchone()["c"]
+        half_pos = conn.execute(
+            "SELECT COUNT(*) c FROM 仿真仓位 WHERE 结转票号=? AND 结转状态='半结转'",
+            (ticket,),
+        ).fetchone()["c"]
+        consistent = (
+            v["结转状态"] == "全日结"
+            and daily_count == 1
+            and snap_count == pos_count
+            and snap_count == v["声明快照数"]
+            and half_pos == 0
+        )
+        out.append(
+            {
+                "结转票号": ticket,
+                "交易日": v["交易日"],
+                "结转状态": v["结转状态"],
+                "快照数": snap_count,
+                "日结行数": daily_count,
+                "同票仓位数": pos_count,
+                "账实一致": bool(consistent),
+                "状态文案": "全日结·账仓同票" if consistent else "半结转·账仓分叉",
+                "失败原因": v["失败原因"],
+            }
+        )
+    return out

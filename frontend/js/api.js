@@ -91,6 +91,12 @@ export const api = {
   async pnlDaily() {
     return parseJson(await fetch("/api/pnl/daily"));
   },
+  async pnlDetail(day) {
+    return parseJson(await fetch(`/api/pnl/daily/${encodeURIComponent(day)}`));
+  },
+  async carryConsistency() {
+    return parseJson(await fetch("/api/sim/carry-consistency"));
+  },
   async pnlSettle(day) {
     return parseJson(
       await fetch("/api/pnl/settle", {
